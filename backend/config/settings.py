@@ -14,6 +14,8 @@ class Config:
     PORT = int(os.getenv("PORT", 5000))
     FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
     JWT_EXPIRATION_DAYS = 7
+    APPS_SCRIPT_URL = os.getenv("APPS_SCRIPT_URL", "")
+    APPS_SCRIPT_SECRET = os.getenv("APPS_SCRIPT_SECRET", "")
 
     # SMTP Email Configuration
     SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com")
