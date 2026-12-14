@@ -1,7 +1,9 @@
 import smtplib
+import requests
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from config.settings import Config
+
 
 class EmailService:
     @staticmethod
@@ -9,10 +11,41 @@ class EmailService:
         """Check if SMTP credentials are fully provided."""
         return bool(Config.SMTP_USERNAME and Config.SMTP_PASSWORD and Config.SMTP_HOST)
 
+    @staticmethod
+    def _send_via_apps_script(recipient_email, subject, plain_text, html_content):
+        """
+        Send an email through a Google Apps Script Web App (HTTPS, port 443).
+        Works on hosting platforms that block outbound SMTP ports.
+        """
+        try:
+            resp = requests.post(
+                Config.APPS_SCRIPT_URL,
+                json={
+                    "secret": Config.APPS_SCRIPT_SECRET,
+                    "to": recipient_email,
+                    "subject": subject,
+                    "text": plain_text,
+                    "html": html_content,
+                },
+                timeout=20,
+                allow_redirects=True,  # Apps Script answers via a 302 redirect
+            )
+            data = resp.json()
+            if data.get("success"):
+                print(f"[FitVerse Email] OTP delivered to {recipient_email} via Apps Script")
+                return True, None
+            err = data.get("error", "Apps Script error")
+            print(f"❌ [FitVerse Email Error] Apps Script rejected request: {err}")
+            return False, err
+        except Exception as e:
+            print(f"❌ [FitVerse Email Error] Apps Script failed: {e}")
+            return False, str(e)
+
     @classmethod
     def send_otp_email(cls, recipient_email: str, otp_code: str, purpose: str = "email_verification", recipient_name: str = "Yogi"):
         """
-        Send a real 6-digit verification code using SMTP.
+        Send a real 6-digit verification code.
+        Delivery order: Google Apps Script relay -> SMTP -> console fallback (local dev).
         purpose can be 'email_verification' or 'password_reset'.
         """
         is_pwd_reset = (purpose == "password_reset")
@@ -61,7 +94,7 @@ The FitVerse Team
       <td align="center">
         <!-- Main Card Container -->
         <table role="presentation" width="100%" max-width="580" style="max-width: 580px; background-color: #FFFFFF; border-radius: 24px; border: 1px solid #EFE2F9; box-shadow: 0 10px 30px rgba(168, 117, 213, 0.08); overflow: hidden;" cellspacing="0" cellpadding="0" border="0">
-          
+
           <!-- Header Banner -->
           <tr>
             <td align="center" style="background: linear-gradient(135deg, #F3E8FC 0%, #E8D4F8 100%); padding: 36px 30px; border-bottom: 1px solid #EEDBFA;">
@@ -141,18 +174,21 @@ The FitVerse Team
 </html>
 """
 
-        # Check SMTP configuration
+        # ── Option 1: Google Apps Script relay (works on hosts that block SMTP) ─
+        if Config.APPS_SCRIPT_URL:
+            return cls._send_via_apps_script(recipient_email, subject, plain_text, html_content)
+
+        # ── Option 2: Console fallback when SMTP is not configured ─────────────
         if not cls.is_configured():
             print("\n" + "=" * 70)
-            print("⚠️  [FitVerse SMTP Warning] SMTP credentials are not yet configured in backend/.env!")
+            print("⚠️  [FitVerse Email Warning] Neither Apps Script nor SMTP is configured in backend/.env!")
             print(f"👉 Generated 6-Digit OTP for {recipient_email}: [{otp_code}] (Expires in 5 minutes)")
-            print("👉 To enable real email delivery, set SMTP_USERNAME and SMTP_PASSWORD in backend/.env")
+            print("👉 Set APPS_SCRIPT_URL / APPS_SCRIPT_SECRET (deployment) or SMTP_USERNAME / SMTP_PASSWORD (local) in backend/.env")
             print("=" * 70 + "\n")
-            # Return success in local dev so development flow doesn't freeze,
-            # but note that SMTP credentials need to be set for actual inbox delivery
-            return True, "SMTP credentials not configured; OTP logged to backend console for local development."
+            # Return success in local dev so development flow doesn't freeze
+            return True, "Email not configured; OTP logged to backend console for local development."
 
-        # Connect to real SMTP server
+        # ── Option 3: Real SMTP server (local development) ────────────────────
         try:
             msg = MIMEMultipart("alternative")
             msg["Subject"] = subject
@@ -166,10 +202,10 @@ The FitVerse Team
 
             print(f"[FitVerse Email] Connecting to SMTP server {Config.SMTP_HOST}:{Config.SMTP_PORT}...")
             server = smtplib.SMTP(Config.SMTP_HOST, Config.SMTP_PORT, timeout=12)
-            
+
             if Config.SMTP_USE_TLS:
                 server.starttls()
-            
+
             server.login(Config.SMTP_USERNAME, Config.SMTP_PASSWORD)
             server.sendmail(Config.SMTP_FROM_EMAIL, [recipient_email], msg.as_string())
             server.quit()
@@ -182,4 +218,3 @@ The FitVerse Team
             # Fallback for dev mode
             print(f"👉 Local Development Fallback: OTP for {recipient_email} is [{otp_code}]")
             return False, f"Could not send email: {err_msg}"
-
